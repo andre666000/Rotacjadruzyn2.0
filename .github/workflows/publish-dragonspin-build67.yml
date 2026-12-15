@@ -1,0 +1,49 @@
+name: Publish verified DragonSpin build 67
+on:
+  push:
+    branches: [release/dragonspin-build67]
+    paths: ['.github/workflows/publish-dragonspin-build67.yml']
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Fetch complete verified APK from the existing DragonSpin server
+        run: |
+          set -euo pipefail
+          base=https://dragonspin-cloud-staging.endriu123-diablo.workers.dev
+          file=DragonSpin-Cloudflare-67.apk
+          sha=8821f654fcbde6bc3d3f79c69ce5af7d8a0de82e7527a18931761a6131eff359
+          for attempt in {1..30}; do
+            if curl -fsS --max-time 10 "$base/api/health" | jq -e '.owner_controls_revision=="build65-themes-delete-v1"' >/dev/null &&
+               curl -fsSL --max-time 120 "$base/api/download/$file" -o "$file" &&
+               echo "$sha  $file" | sha256sum -c -; then
+              unzip -tq "$file"
+              exit 0
+            fi
+            sleep 10
+          done
+          exit 1
+      - name: Publish only the verified installer to the existing public download repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag=1.3.47-build67
+          file=DragonSpin-Cloudflare-67.apk
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Existing release; refusing to overwrite it."
+          else
+            gh release create "$tag" "$file" --target main --title "DragonSpin Android 1.3.47 (build 67)" --notes "Podpisana aktualizacja Androida: nowy generator grafik udostępniania sześciu motywów, pełna szerokość ilustracji, karty drużyn i kolejność rotacji. Klasyczny i Husaria bez zmian. Instalator zweryfikowany z oryginalnym certyfikatem."
+          fi
+      - name: Verify the public GitHub download without a login
+        run: |
+          set -euo pipefail
+          url='https://github.com/andre666000/Rotacjadruzyn2.0/releases/download/1.3.47-build67/DragonSpin-Cloudflare-67.apk'
+          curl -fsSL --retry 4 --max-time 180 "$url" -o public.apk
+          echo '8821f654fcbde6bc3d3f79c69ce5af7d8a0de82e7527a18931761a6131eff359  public.apk' | sha256sum -c -
+          cmp public.apk DragonSpin-Cloudflare-67.apk
+          echo VERIFIED_PUBLIC_GITHUB_APK67
