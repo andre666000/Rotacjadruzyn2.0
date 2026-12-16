@@ -1,0 +1,49 @@
+name: Publish verified DragonSpin build 72
+on:
+  push:
+    branches: [release/dragonspin-build72]
+    paths: ['.github/workflows/publish-dragonspin-build72.yml']
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Fetch complete verified APK from the existing DragonSpin server
+        run: |
+          set -euo pipefail
+          base=https://dragonspin-cloud-staging.endriu123-diablo.workers.dev
+          file=DragonSpin-Cloudflare-72.apk
+          sha=32f41bda136d08c72a0820eefc3ab6014b393bad5d1ec1c749b75fc1dfe23f86
+          for attempt in {1..80}; do
+            if curl -fsS --max-time 10 "$base/api/health" | jq -e '.theme_catalog_revision=="abyss-66-v1"' >/dev/null &&
+               curl -fsSL --max-time 120 "$base/api/download/$file" -o "$file" &&
+               echo "$sha  $file" | sha256sum -c -; then
+              unzip -tq "$file"
+              exit 0
+            fi
+            sleep 10
+          done
+          exit 1
+      - name: Publish only the verified installer to the existing public download repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag=1.3.52-build72
+          file=DragonSpin-Cloudflare-72.apk
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Existing release; refusing to overwrite it."
+          else
+            gh release create "$tag" "$file" --target main --title "DragonSpin Android 1.3.52 (build 72)" --notes "Podpisana aktualizacja Androida: 792 unikalne nazwy drużyn, po 12 dla wszystkich 66 motywów, z zachowaniem istniejących grafik i globalnego zarządzania motywami. Instalator zweryfikowany z oryginalnym certyfikatem."
+          fi
+      - name: Verify the public GitHub download without a login
+        run: |
+          set -euo pipefail
+          url='https://github.com/andre666000/Rotacjadruzyn2.0/releases/download/1.3.52-build72/DragonSpin-Cloudflare-72.apk'
+          curl -fsSL --retry 4 --max-time 180 "$url" -o public.apk
+          echo '32f41bda136d08c72a0820eefc3ab6014b393bad5d1ec1c749b75fc1dfe23f86  public.apk' | sha256sum -c -
+          cmp public.apk DragonSpin-Cloudflare-72.apk
+          echo VERIFIED_PUBLIC_GITHUB_APK72
