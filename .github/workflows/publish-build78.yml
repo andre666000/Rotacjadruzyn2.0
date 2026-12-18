@@ -1,0 +1,52 @@
+name: Publish verified DragonSpin build78 public APK
+on:
+  push:
+    branches: [release/dragonspin-build78-20261218]
+    paths: ['.github/workflows/publish-build78.yml']
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - name: Fetch complete signed APK from the existing DragonSpin Worker
+        run: |
+          set -euo pipefail
+          url='https://dragonspin-cloud-staging.endriu123-diablo.workers.dev/api/download/DragonSpin-Cloudflare-78.apk'
+          for attempt in {1..180}; do
+            if curl -fsSI --max-time 10 "$url" > headers.txt; then
+              expected="$(tr -d '\r' < headers.txt | awk 'tolower($1)=="etag:" {gsub(/"/,"",$2);print $2;exit}')"
+              if [[ "$expected" =~ ^[a-f0-9]{64}$ ]] && curl -fsSL --max-time 180 "$url" -o DragonSpin-Cloudflare-78.apk && echo "$expected  DragonSpin-Cloudflare-78.apk" | sha256sum -c -; then
+                printf '%s\n' "$expected" > digest.txt
+                break
+              fi
+            fi
+            sleep 10
+          done
+          test -s digest.txt
+          echo "$(cat digest.txt)  DragonSpin-Cloudflare-78.apk" | sha256sum -c -
+          unzip -tq DragonSpin-Cloudflare-78.apk
+          curl -fsSL --retry 2 --max-time 180 'https://github.com/andre666000/Rotacjadruzyn2.0/releases/download/1.3.57-build77/DragonSpin-Cloudflare-77.apk' -o build77.apk
+          echo '9d392f13c3e6f08053786ca82429222edf170ad8cc4aefe4a95b99ec8ea5e1ab  build77.apk' | sha256sum -c -
+          signer="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -1)"
+          aapt="$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -1)"
+          "$aapt" dump badging DragonSpin-Cloudflare-78.apk | grep -F "package: name='pl.rotacjadruzyn' versionCode='78'"
+          "$signer" verify --print-certs build77.apk > old-cert.txt
+          "$signer" verify --print-certs DragonSpin-Cloudflare-78.apk > new-cert.txt
+          old="$(awk '/certificate SHA-256 digest:/ {print $NF; exit}' old-cert.txt)"
+          new="$(awk '/certificate SHA-256 digest:/ {print $NF; exit}' new-cert.txt)"
+          test -n "$old" && test "$old" = "$new"
+      - name: Publish verified installer and confirm anonymous download
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag=1.3.58-build78
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" DragonSpin-Cloudflare-78.apk --target "$GITHUB_SHA" --title "DragonSpin 1.3.58 — build 78" --notes "SHINIGAMI, PHANTOM OPS, 936 odświeżonych nazw w 78 motywach, kolejność nazw drużyn, bezterminowe blokady OWNER. Podpis zgodny z buildem 77."
+          fi
+          curl -fsSL --retry 5 --retry-all-errors --max-time 180 'https://github.com/andre666000/Rotacjadruzyn2.0/releases/download/1.3.58-build78/DragonSpin-Cloudflare-78.apk' -o public.apk
+          echo "$(cat digest.txt)  public.apk" | sha256sum -c -
+          echo VERIFIED_PUBLIC_BUILD78
