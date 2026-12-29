@@ -1,0 +1,66 @@
+name: Publish verified DragonSpin 105 — verified Android APK
+on:
+  push:
+    branches: [release/dragonspin-build105-20261229]
+    paths: ['.github/workflows/publish-dragonspin-105.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    env:
+      BASE: https://dragonspin-cloud-staging.endriu123-diablo.workers.dev
+      APK_NAME: DragonSpin-Cloudflare-105.apk
+      TAG: 1.3.85-build105
+      EXPECTED_SHA: a6257a2437365c3e100193d1a68cc4f2a4787d47b4f22c6f2a9ecb74e1cc2a83
+    steps:
+      - name: Wait for staged verified signed package and live beta gate
+        run: |
+          set -euo pipefail
+          for i in {1..240}; do
+            if curl -fsSI --max-time 15 "$BASE/api/download/$APK_NAME" -o "$RUNNER_TEMP/headers" && grep -iq 'content-type: application/vnd.android.package-archive' "$RUNNER_TEMP/headers"; then break; fi
+            sleep 10
+          done
+          curl -fsS --max-time 20 "$BASE/api/health" | jq -e '.ok==true and .ai_scanner_beta_revision=="owner-allowlist-v1" and .admin_center_revision=="scoped-support-v1" and .community_care_revision=="ideas-support-recovery-v1" and .theme_policy_revision=="self-choice-embargo-v3-phantom-assignment"'
+          for endpoint in /api/android/ai-scanner /api/admin/android/ai-scanner /api/android/support-center /api/admin/center; do
+            curl -sS --max-time 15 -o /dev/null -w '%{http_code}\n' "$BASE$endpoint" | grep -qx 401
+          done
+          curl -fsS --max-time 20 "$BASE/api/android/update" | jq -e '.minimum_version_code==102'
+          curl -fsSI --max-time 15 "$BASE/api/download/$APK_NAME" -o "$RUNNER_TEMP/headers"
+          expected="$(awk 'tolower($1)=="etag:" {gsub(/["\r]/,"",$2); print $2; exit}' "$RUNNER_TEMP/headers")"
+          test "$expected" = "$EXPECTED_SHA"
+          curl -fsSL --retry 5 --retry-all-errors --max-time 180 "$BASE/api/download/$APK_NAME" -o "$APK_NAME"
+          echo "$expected  $APK_NAME" | sha256sum -c
+          unzip -tq "$APK_NAME"
+          curl -fsSL --retry 3 --max-time 180 "https://github.com/andre666000/Rotacjadruzyn2.0/releases/download/1.3.82-build102/DragonSpin-Cloudflare-102.apk" -o "$RUNNER_TEMP/build102.apk"
+          echo "dd03cec67c6416d9398a1868a4ddcec4cbaa41aafa903e7ed57228431ae400ad  $RUNNER_TEMP/build102.apk" | sha256sum -c
+          signer="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -1)"
+          aapt="$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -1)"
+          "$signer" verify --print-certs "$RUNNER_TEMP/build102.apk" > "$RUNNER_TEMP/old-cert.txt"
+          "$signer" verify --print-certs "$APK_NAME" > "$RUNNER_TEMP/new-cert.txt"
+          old="$(awk '/certificate SHA-256 digest:/ {print $NF; exit}' "$RUNNER_TEMP/old-cert.txt")"
+          new="$(awk '/certificate SHA-256 digest:/ {print $NF; exit}' "$RUNNER_TEMP/new-cert.txt")"
+          test -n "$old" && test "$old" = "$new"
+          "$aapt" dump badging "$APK_NAME" | grep -F "package: name='pl.rotacjadruzyn' versionCode='105' versionName='1.3.85'"
+      - name: Publish verified build105 with release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          curl -fsS --max-time 20 "$BASE/api/health" | jq -e '.ai_scanner_beta_revision=="owner-allowlist-v1" and .admin_center_revision=="scoped-support-v1" and .community_care_revision=="ideas-support-recovery-v1" and .theme_policy_revision=="self-choice-embargo-v3-phantom-assignment"'
+          curl -fsS --max-time 20 "$BASE/api/android/update" | jq -e '.minimum_version_code==102'
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release already exists; refusing to overwrite the signed APK."
+            exit 1
+          fi
+          gh release create "$TAG" "$APK_NAME" --target "$GITHUB_SHA" --latest --title "DragonSpin 1.3.85 — Motywy, lista graczy i pomoc" --notes "20 pól listy graczy od razu, poprawka przewijania, galeria 81 motywów dla administratorów i moderatorów, indywidualne przypisywanie Phantom OPS przez OWNER, wsparcie twórcy, skrzynka pomysłów i odzyskiwanie hasła przez uprawnioną administrację. AI LIVE SCANNER pozostaje funkcją testową dla uprawnionych kont. W aktualizacji zachowano dotychczasowe konta i podpis aplikacji."
+      - name: Verify anonymous public APK byte-for-byte
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 5 --retry-all-errors --max-time 180 "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$APK_NAME" -o "$RUNNER_TEMP/public.apk"
+          cmp "$RUNNER_TEMP/public.apk" "$APK_NAME"
+          # Public availability is confirmed before the independent rollout may activate.
+          echo VERIFIED_PUBLIC_BUILD105_READY_FOR_FORCE
